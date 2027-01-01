@@ -45,7 +45,7 @@ Everything goes into `~/.local`. To remove it, delete `~/.local/bin/packettracer
 | Variable | Effect |
 |---|---|
 | `PTDARK=0` | Stock colours |
-| `PTFAST=0` | Stock start |
+| `PTFAST=0` | Stock start, without the gateway fix |
 | `PTFAST_LOG=1` | Print a timeline of the start |
 | `PT_ROOT=dir` | Folder that holds `bin/PacketTracer` |
 | `PT_JAIL="..."` | Extra firejail options |
@@ -65,13 +65,19 @@ built-in dark stylesheet and inverts the white device buttons.
 - the web engine starts when something first needs it
 - device icons are written to `/tmp` without slow compression
 
+It also fixes a bug of Packet Tracer 9.0.1. A default gateway set on a PC with
+`ipconfig IP MASK GATEWAY` was lost as soon as the PC window closed, because the
+program wrote the outdated field of the Config tab back. The same happened after
+`ipv6config`. Now the field is written back only if you typed in it.
+
 **`packettracer`** starts the program in firejail without network access, and
 turns off background services of the built-in browser.
 
 ## Limits
 
 - `ptfast` works only with the 9.0.1 build it was made for. It checks the build ID
-  and does nothing on any other, so the start is then simply the stock one.
+  and does nothing on any other, so the start is then simply the stock one, and the
+  gateway fix is off.
 - Without network access, multiuser connections to other computers and online
   sign-in do not work. Remove `--net=none` from the launcher to allow them.
 - Tested on one computer, on x86_64.

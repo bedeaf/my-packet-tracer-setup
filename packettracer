@@ -1,6 +1,6 @@
 #!/bin/sh
 # Start Packet Tracer 9.0.1 with the black theme and the fast start, without network access.
-#   PTDARK=0   stock colours        PTFAST=0   stock start-up
+#   PTDARK=0   stock colours        PTFAST=0   stock start-up, no gateway fix
 #   PT_ROOT    folder that holds bin/PacketTracer, when it is not found by itself
 #   PT_JAIL    extra firejail options
 

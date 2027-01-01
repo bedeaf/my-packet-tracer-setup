@@ -1,4 +1,5 @@
 // Faster start for Cisco Packet Tracer 9.0.1, preloaded into PacketTracer.
+// Also fixes one bug: the default gateway set with ipconfig was lost (see hook_gateway).
 #include <QtCore/QByteArray>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
@@ -13,6 +14,7 @@
 #include <QtGui/QPixmap>
 #include <QtGui/QWindow>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QLineEdit>
 #include <QtWidgets/QSplashScreen>
 #include <QtWidgets/QWidget>
 #include <QtXml/QDomDocument>
@@ -678,6 +680,39 @@ static void hook_modules() {
         orig_deserialize = reinterpret_cast<decltype(orig_deserialize)>(patch(0x3822450, (void *)my_deserialize, "554157415641554154534883ec78", 14));
 }
 
+// ---- bug fix: a gateway set with ipconfig was lost when the PC window closed -----
+
+// ipconfig and ipv6config change the gateway but not the field in the Config tab. When the
+// window closes, CWorkstationDialog compares the two and writes the old field back.
+// Now it does so only for text that was typed into the field and not yet applied.
+static QLineEdit *gateway_field(char *dialog, size_t field) {
+    char *global = *reinterpret_cast<char **>(dialog + 0x1a8);   // CUniversalGlobal
+    return global ? *reinterpret_cast<QLineEdit **>(global + field) : nullptr;
+}
+template <size_t Field> struct Gateway {
+    static inline void (*orig_check)(char *);
+    static inline bool (*orig_apply)(char *);
+    static void check(char *dialog) {
+        QLineEdit *e = gateway_field(dialog, Field);
+        if (!e || e->isModified()) orig_check(dialog);
+    }
+    static bool apply(char *dialog) {
+        const bool ok = orig_apply(dialog);
+        if (QLineEdit *e = gateway_field(dialog, Field)) e->setModified(false);
+        return ok;
+    }
+    static void hook(size_t check_at, const char *check_code, int check_keep, size_t apply_at, const char *apply_code) {
+        orig_apply = reinterpret_cast<bool (*)(char *)>(patch(apply_at, (void *)apply, apply_code, 17));
+        if (orig_apply) orig_check = reinterpret_cast<void (*)(char *)>(patch(check_at, (void *)check, check_code, check_keep));
+    }
+};
+static void hook_gateway() {
+    Gateway<0x1c8>::hook(0x40f7eb0, "554157415641554154534883ec68", 14,         // checkGatewayChanged
+                         0x41095a0, "4156534883ec184889fb488b87a8010000");      // gateChanged
+    Gateway<0x1f8>::hook(0x40f8300, "4157415641554154534883ec604989fd", 16,     // checkIpv6GatewayChanged
+                         0x4109630, "4156534883ec184889fb488b87a8010000");      // gateIPv6Changed
+}
+
 static int (*real_main)(int, char **, char **);
 static int my_main(int c, char **v, char **e) {
     g_log = getenv("PTFAST_LOG");
@@ -689,6 +724,7 @@ static int my_main(int c, char **v, char **e) {
         mallopt(M_TOP_PAD, 32 << 20);
         say("main");
         hook_modules();
+        hook_gateway();
         start_devices();
         start_preparing({"PTINTERNAL/PTINTERNAL.pts", "Marvel/Marvel.pts"});
     }
