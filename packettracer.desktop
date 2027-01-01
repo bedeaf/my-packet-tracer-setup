@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Packet Tracer
+Comment=Cisco network simulator
+Exec=@BIN@ %f
+Icon=@ICON@
+Terminal=false
+Categories=Education;Network;
