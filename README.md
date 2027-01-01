@@ -45,7 +45,6 @@ Everything goes into `~/.local`. To remove it, delete `~/.local/bin/packettracer
 | Variable | Effect |
 |---|---|
 | `PTDARK=0` | Stock colours |
-| `PTDARK_BG=155` | Grey level of the stock canvas that is turned black |
 | `PTFAST=0` | Stock start |
 | `PTFAST_LOG=1` | Print a timeline of the start |
 | `PT_ROOT=dir` | Folder that holds `bin/PacketTracer` |
@@ -53,9 +52,10 @@ Everything goes into `~/.local`. To remove it, delete `~/.local/bin/packettracer
 
 ## What is in it
 
-**`ptdark`** turns the canvas black and neutral lines and labels white, and keeps
-colours as they are. It also swaps the greys of the built-in dark stylesheet and
-inverts the white device buttons.
+**`ptdark`** draws the canvas black, black lines and labels white, and white notes as
+dark boxes with light text. Colours stay as they are. Labels get a black edge, so
+they stay readable over cables and coloured areas. It also swaps the greys of the
+built-in dark stylesheet and inverts the white device buttons.
 
 **`ptfast`** removes waiting and repeated work from the start:
 
@@ -74,7 +74,6 @@ turns off background services of the built-in browser.
   and does nothing on any other, so the start is then simply the stock one.
 - Without network access, multiuser connections to other computers and online
   sign-in do not work. Remove `--net=none` from the launcher to allow them.
-- Text on white notes looks rough on the black canvas.
 - Tested on one computer, on x86_64.
 
 Not affiliated with Cisco. MIT licence, see [LICENSE](LICENSE).

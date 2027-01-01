@@ -1,5 +1,6 @@
 // Black theme for Cisco Packet Tracer, preloaded into PacketTracer.
-// Canvas: grey turns black, black or white lines and text turn white, colours stay.
+// Canvas: colours are swapped while the items are drawn, so text stays clean. Grey turns
+// black, black lines and text turn white, notes get light text on a dark box, colours stay.
 // Interface: colours of the built-in dark stylesheet are swapped while it is applied.
 // Cursors: black ones turn white with a black outline.
 // Device buttons: their white tiles are inverted after painting, icons keep their colour.
@@ -9,9 +10,11 @@
 #include <QtGui/QCursor>
 #include <QtGui/QImage>
 #include <QtGui/QPaintEvent>
+#include <QtGui/QPainter>
 #include <QtGui/QPalette>
 #include <QtGui/QPixmap>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QGraphicsTextItem>
 #include <QtWidgets/QGraphicsView>
 #include <QtWidgets/QPushButton>
 #include <algorithm>
@@ -19,20 +22,28 @@
 #include <cstring>
 #include <dlfcn.h>
 
-static int g_bg = -1;            // canvas grey level (PTDARK_BG overrides it)
+static bool g_dark = false;      // set once the built-in dark stylesheet is in use
 
-static QRgb canvas_pixel(QRgb p) {
-    int r = qRed(p), g = qGreen(p), b = qBlue(p);
-    int hi = std::max({r, g, b}), lo = std::min({r, g, b});
-    int chroma = hi - lo, v = (r + g + b) / 3;
-    // Distance from the canvas grey: 0 on empty canvas, 255 on black lines and on
-    // text, which the stylesheet below draws at level 200.
-    int d = v < g_bg ? (g_bg - v) * 255 / std::max(g_bg, 1)
-                     : (v - g_bg) * 255 / std::max(200 - g_bg, 1);
-    d = d < 6 ? 0 : std::min(d, 255);   // tiny offsets are still empty canvas
-    int k = std::clamp((chroma - 14) * 255 / 40, 0, 255);   // 0 neutral, 255 coloured
-    auto mix = [&](int c) { return (d * (255 - k) + c * k) / 255; };
-    return qRgb(mix(r), mix(g), mix(b));
+// Set while the logical workspace is being painted.
+static QWidget *g_canvas = nullptr;
+static const QRegion *g_region = nullptr;
+
+static int spread(const QColor &c) { return std::max({c.red(), c.green(), c.blue()}) - std::min({c.red(), c.green(), c.blue()}); }
+static bool is_dark(const QColor &c) { return c.alpha() && spread(c) < 40 && qGray(c.rgb()) < 110; }
+static bool is_light(const QColor &c) { return c.alpha() > 200 && spread(c) < 40 && qGray(c.rgb()) > 160; }
+static QColor ink(const QColor &c) {   // dark grey to light grey, everything else unchanged
+    if (!is_dark(c)) return c;
+    const int v = 255 - qGray(c.rgb());
+    return QColor(v, v, v, c.alpha());
+}
+
+// Note box: lightness is turned over, hue and the smooth edges of the letters are kept.
+static QRgb note_pixel(QRgb p) {
+    const int r = qRed(p), g = qGreen(p), b = qBlue(p);
+    const int hi = std::max({r, g, b}), lo = std::min({r, g, b}), s = 255 - hi - lo;
+    if (hi - lo < 16) { const int v = 22 + (255 - hi) * 210 / 255; return qRgb(v, v, v); }
+    auto f = [&](int c) { return 22 + (c + s) * 210 / 255; };
+    return qRgb(f(r), f(g), f(b));
 }
 
 // White tile to black, black label to light grey, coloured icon parts unchanged.
@@ -74,14 +85,132 @@ static void repaint_pixels(QWidget *w, const QRegion &region, QRgb (*fn)(QRgb)) 
 
 EXPORT void _ZN13QGraphicsView10paintEventEP11QPaintEvent(QGraphicsView *self, QPaintEvent *ev) {
     REAL(void (*)(QGraphicsView *, QPaintEvent *), "_ZN13QGraphicsView10paintEventEP11QPaintEvent");
+    if (strcmp(self->metaObject()->className(), "CLogicalWorkspace")) return real(self, ev);
+    g_canvas = self->viewport();
     const QRegion region = ev->region();
+    g_region = &region;
     real(self, ev);
-    if (strcmp(self->metaObject()->className(), "CLogicalWorkspace")) return;
-    if (g_bg < 0) {
-        const char *e = getenv("PTDARK_BG");
-        g_bg = e ? atoi(e) : 155;
+    g_canvas = nullptr;
+}
+
+static void real_pen(QPainter *p, const QPen &pen) {
+    REAL(void (*)(QPainter *, const QPen &), "_ZN8QPainter6setPenERK4QPen");
+    real(p, pen);
+}
+EXPORT void _ZN8QPainter6setPenERK4QPen(QPainter *p, const QPen &pen) {
+    if (!g_canvas || !is_dark(pen.color())) return real_pen(p, pen);
+    QPen q(pen);
+    q.setColor(ink(pen.color()));
+    real_pen(p, q);
+}
+EXPORT void _ZN8QPainter6setPenERK6QColor(QPainter *p, const QColor &c) {
+    REAL(void (*)(QPainter *, const QColor &), "_ZN8QPainter6setPenERK6QColor");
+    real(p, g_canvas ? ink(c) : c);
+}
+EXPORT void _ZN8QPainter6setPenEN2Qt8PenStyleE(QPainter *p, Qt::PenStyle style) {
+    REAL(void (*)(QPainter *, Qt::PenStyle), "_ZN8QPainter6setPenEN2Qt8PenStyleE");
+    if (g_canvas && style != Qt::NoPen) return real_pen(p, QPen(QBrush(Qt::white), 1, style));
+    real(p, style);
+}
+
+// The last box an item has filled, in widget coordinates. Every item starts with setWorldTransform.
+static QRect g_box;
+static QColor g_box_color;
+
+EXPORT void _ZN8QPainter17setWorldTransformERK10QTransformb(QPainter *p, const QTransform &t, bool combine) {
+    REAL(void (*)(QPainter *, const QTransform &, bool), "_ZN8QPainter17setWorldTransformERK10QTransformb");
+    g_box = QRect();
+    real(p, t, combine);
+}
+EXPORT void _ZN8QPainter8fillRectERK6QRectFRK6QBrush(QPainter *p, const QRectF &r, const QBrush &b) {
+    REAL(void (*)(QPainter *, const QRectF &, const QBrush &), "_ZN8QPainter8fillRectERK6QRectFRK6QBrush");
+    real(p, r, b);
+    if (g_canvas) { g_box = p->combinedTransform().mapRect(r).toRect(); g_box_color = b.color(); }
+}
+EXPORT void _ZN8QPainter8fillRectERK6QRectFRK6QColor(QPainter *p, const QRectF &r, const QColor &c) {   // the canvas itself
+    REAL(void (*)(QPainter *, const QRectF &, const QColor &), "_ZN8QPainter8fillRectERK6QRectFRK6QColor");
+    real(p, r, g_canvas && spread(c) < 14 ? QColor(0, 0, 0) : c);
+}
+EXPORT void _ZN8QPainter8fillRectERK5QRectRK6QBrush(QPainter *p, const QRect &r, const QBrush &b) {   // resize handles
+    REAL(void (*)(QPainter *, const QRect &, const QBrush &), "_ZN8QPainter8fillRectERK5QRectRK6QBrush");
+    if (g_canvas && b.style() == Qt::SolidPattern) return real(p, r, QBrush(ink(b.color())));
+    real(p, r, b);
+}
+
+// Light text gets a black edge, so that lines and coloured areas behind it do not blur it.
+template <class F> static void edged(QPainter *p, F draw) {
+    const QPen pen = p->pen();
+    const QColor c = ink(pen.color());
+    if (is_light(c)) {
+        const qreal scale = p->combinedTransform().m11(), d = scale > 0.05 ? 1 / scale : 1;
+        real_pen(p, QPen(QColor(0, 0, 0)));
+        static const int around[][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {2, 0}, {-2, 0}, {0, 2}, {0, -2},
+                                        {2, 1}, {2, -1}, {-2, 1}, {-2, -1}, {1, 2}, {1, -2}, {-1, 2}, {-1, -2}};
+        for (auto &o : around) { p->translate(o[0] * d, o[1] * d); draw(); p->translate(-o[0] * d, -o[1] * d); }
     }
-    repaint_pixels(self->viewport(), region, canvas_pixel);
+    real_pen(p, QPen(is_light(c) ? QColor(235, 235, 235) : c));
+    draw();
+    real_pen(p, pen);
+}
+EXPORT void _ZN8QPainter8drawTextERK5QRectiRK7QStringPS0_(QPainter *p, const QRect &r, int flags, const QString &text, QRect *br) {
+    REAL(void (*)(QPainter *, const QRect &, int, const QString &, QRect *), "_ZN8QPainter8drawTextERK5QRectiRK7QStringPS0_");
+    if (!g_canvas) return real(p, r, flags, text, br);
+    edged(p, [&] { real(p, r, flags, text, br); });
+}
+EXPORT void _ZN8QPainter8drawTextERK7QPointFRK7QString(QPainter *p, const QPointF &at, const QString &text) {
+    REAL(void (*)(QPainter *, const QPointF &, const QString &), "_ZN8QPainter8drawTextERK7QPointFRK7QString");
+    if (!g_canvas) return real(p, at, text);
+    edged(p, [&] { real(p, at, text); });
+}
+
+// Notes. With a white box the finished note is turned over; without one only its letters are.
+EXPORT void _ZN17QGraphicsTextItem5paintEP8QPainterPK24QStyleOptionGraphicsItemP7QWidget(
+        QGraphicsTextItem *self, QPainter *p, const QStyleOptionGraphicsItem *opt, QWidget *w) {
+    REAL(void (*)(QGraphicsTextItem *, QPainter *, const QStyleOptionGraphicsItem *, QWidget *),
+         "_ZN17QGraphicsTextItem5paintEP8QPainterPK24QStyleOptionGraphicsItemP7QWidget");
+    if (!g_canvas) {   // labels of the physical view sit on light maps: back to their stock black
+        if (g_dark && self->defaultTextColor() == QColor(200, 200, 200)) self->setDefaultTextColor(QColor(0, 0, 0));
+        return real(self, p, opt, w);
+    }
+    if (!g_box.isNull()) {
+        const QRect box = g_box;
+        g_box = QRect();
+        real(self, p, opt, w);
+        if (is_light(g_box_color)) repaint_pixels(g_canvas, *g_region & box, note_pixel);
+        return;
+    }
+    const QTransform t = p->combinedTransform();
+    const QRect r = t.mapRect(self->boundingRect()).toAlignedRect() & g_region->boundingRect();
+    if (r.isEmpty()) return;
+    const qreal s = g_canvas->devicePixelRatioF();
+    QImage img((QSizeF(r.size()) * s).toSize(), QImage::Format_ARGB32_Premultiplied);
+    img.setDevicePixelRatio(s);
+    img.fill(0);
+    {
+        QPainter q(&img);
+        q.setRenderHints(p->renderHints());
+        q.setTransform(t * QTransform::fromTranslate(-r.x(), -r.y()));
+        real(self, &q, opt, w);
+    }
+    for (int y = 0; y < img.height(); ++y) {
+        QRgb *row = reinterpret_cast<QRgb *>(img.scanLine(y));
+        for (int x = 0; x < img.width(); ++x)
+            if (const int a = qAlpha(row[x])) {
+                const QColor c(qRed(row[x]) * 255 / a, qGreen(row[x]) * 255 / a, qBlue(row[x]) * 255 / a, a);
+                row[x] = qPremultiply(ink(c).rgba());
+            }
+    }
+    p->save();
+    p->resetTransform();
+    p->drawImage(r.topLeft(), img);
+    p->restore();
+}
+
+// Items that do not override paint() come in through this second entry, 16 bytes further in.
+EXPORT void _ZThn16_N17QGraphicsTextItem5paintEP8QPainterPK24QStyleOptionGraphicsItemP7QWidget(
+        char *item, QPainter *p, const QStyleOptionGraphicsItem *opt, QWidget *w) {
+    _ZN17QGraphicsTextItem5paintEP8QPainterPK24QStyleOptionGraphicsItemP7QWidget(
+        reinterpret_cast<QGraphicsTextItem *>(item - 16), p, opt, w);
 }
 
 EXPORT void _ZN11QPushButton10paintEventEP11QPaintEvent(QPushButton *self, QPaintEvent *ev) {
@@ -91,7 +220,6 @@ EXPORT void _ZN11QPushButton10paintEventEP11QPaintEvent(QPushButton *self, QPain
     if (!strcmp(self->metaObject()->className(), "CDeviceButton")) repaint_pixels(self, region, tile_pixel);
 }
 
-static bool g_dark = false;      // set once the built-in dark stylesheet is in use
 
 static void darken_palette(QPalette &p) {
     const QColor text(200, 200, 200), dim(110, 110, 110), black(0, 0, 0);
