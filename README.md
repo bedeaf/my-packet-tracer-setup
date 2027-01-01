@@ -16,8 +16,8 @@ still loading.
 
 No Cisco file is changed or included here. Everything happens in memory, through
 two small libraries that are loaded with the program. You need your own copy of
-Packet Tracer from [Cisco Networking Academy](https://www.netacad.com/), and
-signing in works as before.
+Packet Tracer from [Cisco Networking Academy](https://www.netacad.com/). The
+sign-in and the licence check are not touched.
 
 ## Install
 
@@ -47,7 +47,7 @@ Everything goes into `~/.local`. To remove it, delete `~/.local/bin/packettracer
 | `PTDARK=0` | Stock colours |
 | `PTDARK_BG=155` | Grey level of the stock canvas that is turned black |
 | `PTFAST=0` | Stock start |
-| `PTFAST_LOG=1` | Print a timeline of the start; needs `PT_JAIL="--env=PTFAST_LOG=1"` |
+| `PTFAST_LOG=1` | Print a timeline of the start |
 | `PT_ROOT=dir` | Folder that holds `bin/PacketTracer` |
 | `PT_JAIL="..."` | Extra firejail options |
 
